@@ -19,6 +19,7 @@ import {
 } from '../../codex/structured/launch/codex-model-provider-config'
 import type { Store } from '../../persistence/loading-store/store'
 import type { CodexManagedAccount } from '../../../shared/agent-accounts/managed-account-types'
+import { isPendingManagedAccount } from '../../../shared/agent-accounts/pending-managed-account'
 import { wasWslDistroLastSeenRunningSettled } from '../../wsl/discovery/wsl-background-distro-gate'
 import { WSL_UNC_RUNNING_LEASE_MS } from '../../wsl/filesystem/wsl-unc-access-gate'
 import { syncWslCodexConfigInDistro } from '../../codex/configuration/settings/wsl-codex-config-sync'
@@ -129,6 +130,9 @@ export class CodexConfigMirror {
     const warn = (error: unknown): void =>
       console.warn('[codex-accounts] Failed to sync managed config:', error)
     for (const account of this.store.getSettings().codexManagedAccounts) {
+      if (isPendingManagedAccount(account)) {
+        continue
+      }
       const distro = parseWslUncPath(account.managedHomePath)?.distro
       if (distro) {
         // A stopped distro waits for launch preparation, which syncs that home before use (E9).

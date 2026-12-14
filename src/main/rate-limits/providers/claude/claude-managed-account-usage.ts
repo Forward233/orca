@@ -10,6 +10,7 @@ import { fetchActiveClaudeRateLimits } from './claude-active-usage-fetch'
 import { claudeUsageUnavailable, makeClaudeUsageResult } from './claude-usage-result'
 import { blockedWslDistroForPath } from '../../../wsl/filesystem/wsl-unc-access-gate'
 import { HOST_SYSTEM_DEFAULT_USAGE_IDS } from '../../../../shared/agent-accounts/host-system-default-usage'
+import { isPendingManagedAccount } from '../../../../shared/agent-accounts/pending-managed-account'
 
 /** Derive host account folders from account ids, never stored paths. */
 export type InactiveClaudeAccount = {
@@ -54,8 +55,13 @@ async function readInactiveClaudeAccountUsage(
   options: ClaudeManagedAccountUsageOptions
 ): Promise<ProviderRateLimits> {
   if (account.managedAuthRuntime !== 'wsl') {
+    const router = getClaudeProfileRouter()
+    const saved = router?.savedAccount(account.id)
+    if (saved && isPendingManagedAccount(saved)) {
+      return signInAgain()
+    }
     // Covered accounts share System Default usage and launch routing.
-    const authPreparation = getClaudeProfileRouter()?.accountUsagePreparation(account.id)
+    const authPreparation = router?.accountUsagePreparation(account.id)
     return authPreparation ? readLogin(authPreparation, options) : signInAgain()
   }
   const distro = account.wslDistro

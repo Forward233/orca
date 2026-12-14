@@ -1,10 +1,14 @@
 import { parseWslUncPath } from '../file-access/wsl-paths'
+import { isPendingManagedAccount } from './pending-managed-account'
 
 export type SwitchDestinationAccount = {
   id: string
   managedAuthRuntime?: 'host' | 'wsl'
   managedHomeRuntime?: 'host' | 'wsl'
   managedHomePath?: string
+  lastAuthenticatedAt?: number
+  signedOutAt?: number
+  needsSignIn?: true
 }
 
 /** Why automatic switching may not move this host onto a saved account; undefined when it may.
@@ -12,14 +16,27 @@ export type SwitchDestinationAccount = {
 export function switchDestinationBlock(
   account: SwitchDestinationAccount,
   paused: ReadonlySet<string>
-): 'other-runtime' | 'paused' | undefined {
+): 'other-runtime' | 'paused' | 'not-signed-in' | undefined {
   if (
     (account.managedAuthRuntime ?? account.managedHomeRuntime) === 'wsl' ||
     (account.managedHomePath !== undefined && parseWslUncPath(account.managedHomePath))
   ) {
     return 'other-runtime'
   }
-  return paused.has(account.id) ? 'paused' : undefined
+  if (paused.has(account.id)) {
+    return 'paused'
+  }
+  if (
+    account.needsSignIn === true ||
+    (account.lastAuthenticatedAt !== undefined &&
+      isPendingManagedAccount({
+        ...account,
+        lastAuthenticatedAt: account.lastAuthenticatedAt
+      }))
+  ) {
+    return 'not-signed-in'
+  }
+  return undefined
 }
 
 /** Whether any saved account other than the active one may take over. A paused active account
