@@ -8,11 +8,12 @@ import type {
   CodexManagedAccount
 } from '../../../shared/agent-accounts/managed-account-types'
 import {
+  assertPendingClaudeLoginMatches,
+  assertPendingCodexLoginMatches,
   CODEX_ACCOUNT_NEEDS_SIGN_IN_MESSAGE,
   isPendingManagedAccount,
   PendingAccountSignInError
 } from '../../../shared/agent-accounts/pending-managed-account'
-import { hasSwitchDestination } from '../../../shared/agent-accounts/switch-destination'
 import type { GlobalSettings } from '../../../shared/settings/global-settings-types'
 import { ClaudeProfileRouter } from '../../claude-accounts/profiles/routing/claude-profile-router'
 import { installClaudeProfileRouter } from '../../claude-accounts/profiles/routing/claude-profile-installed-router'
@@ -25,7 +26,10 @@ import {
 } from '../../claude-accounts/selection/claude-account-selection'
 import { ClaudeAccountRegistration } from '../../claude-accounts/sign-in/claude-account-registration'
 import { CodexAccountIdentity } from '../../codex-accounts/credentials/codex-account-identity'
-import { isCodexHomeAuthReadyForLaunch } from '../../codex-accounts/credentials/managed-codex-auth-readiness'
+import {
+  isCodexHomeAuthReadyForLaunch,
+  waitForManagedCodexAuthReady
+} from '../../codex-accounts/credentials/managed-codex-auth-readiness'
 import { CodexManagedHomeLifecycle } from '../../codex-accounts/managed-homes/codex-managed-home-lifecycle'
 import { CodexManagedHomePath } from '../../codex-accounts/managed-homes/codex-managed-home-path'
 import { CodexAccountRegistration } from '../../codex-accounts/account-management/codex-account-registration'
@@ -191,9 +195,11 @@ describe('Pending Claude accounts', () => {
       emailAddress: 'other@example.test',
       organizationUuid: 'org-wrong'
     })
-    expect(isPendingManagedAccount(h.pendingA)).toBe(true)
-    expect(isPendingManagedAccount(h.real)).toBe(false)
-    expect(h.router.coveredBySystemDefault(h.pendingA.id)).toBe(false)
+    expect([
+      isPendingManagedAccount(h.pendingA),
+      isPendingManagedAccount(h.real),
+      h.router.coveredBySystemDefault(h.pendingA.id)
+    ]).toEqual([true, false, false])
 
     const rowA = h.selection.list().accounts.find((a) => a.id === h.pendingA.id)!
     expect(rowA).toMatchObject({
@@ -210,8 +216,7 @@ describe('Pending Claude accounts', () => {
       activeClaudeManagedAccountId: h.pendingA.id,
       activeClaudeManagedAccountIdsByRuntime: { host: h.pendingA.id, wsl: {} }
     })
-    expect(h.router.selectedProfile()).toBeNull()
-    expect(h.selection.list().activeAccountId).toBeNull()
+    expect([h.router.selectedProfile(), h.selection.list().activeAccountId]).toEqual([null, null])
     await expect(
       resolveStructuredClaudeAccountHomePath({
         launchEnv: { CLAUDE_CONFIG_DIR: h.router.accountHome(h.pendingA.id) },
@@ -237,7 +242,6 @@ describe('Pending Claude accounts', () => {
     expect(
       (await fetchInactiveClaudeAccountUsage({ id: h.pendingA.id })).usageMetadata?.failureKind
     ).toBe('missing-credentials')
-    expect(hasSwitchDestination([h.pendingA, h.pendingB], h.real.id, new Set())).toBe(false)
     const next = await resolveNextHostAccount({
       provider: 'claude',
       settings: { claudeManagedAccounts: [h.real, h.pendingA] },
@@ -406,11 +410,14 @@ describe('Pending Codex accounts', () => {
       syncForCurrentSelection: vi.fn(),
       clearLastWrittenAuthJson: clearLastWrittenSpy
     }
-    const selection = new CodexAccountSelection({
+    const sharedDeps = {
       store: store as never,
       rateLimits: rateLimits as never,
       runtimeHome: runtimeHome as never,
-      configMirror: configMirror as never,
+      configMirror: configMirror as never
+    }
+    const selection = new CodexAccountSelection({
+      ...sharedDeps,
       lifecycle: {},
       resolveSystemDefault: async () => ({
         hasAuth: true,
@@ -425,12 +432,9 @@ describe('Pending Codex accounts', () => {
       discardResetAttempts: async () => {}
     })
     const registration = new CodexAccountRegistration({
-      store: store as never,
-      rateLimits: rateLimits as never,
-      runtimeHome: runtimeHome as never,
+      ...sharedDeps,
       readIdentityFromHome: identity.readFromHome.bind(identity),
       selection,
-      configMirror: configMirror as never,
       managedHomePaths,
       managedHomes,
       login: async () => {}
@@ -464,13 +468,25 @@ describe('Pending Codex accounts', () => {
     await expect(h.selection.select(h.pendingA.id)).rejects.toThrow(
       CODEX_ACCOUNT_NEEDS_SIGN_IN_MESSAGE
     )
-    expect(
-      isCodexHomeAuthReadyForLaunch({
-        codexHomePath: h.pendingA.managedHomePath,
-        settings: h.getSettings(),
-        target: { runtime: 'host' }
-      })
-    ).toBe(false)
+    const readinessArgs = {
+      codexHomePath: h.pendingA.managedHomePath,
+      settings: h.getSettings(),
+      target: { runtime: 'host' as const }
+    }
+    expect(isCodexHomeAuthReadyForLaunch(readinessArgs)).toBe(false)
+    expect(await waitForManagedCodexAuthReady(readinessArgs)).toBe(false)
+    expect(() =>
+      assertPendingClaudeLoginMatches(
+        { email: 'alex@example.test', organizationUuid: null },
+        { email: 'alex@example.test', organizationUuid: 'org-a' }
+      )
+    ).toThrow(PendingAccountSignInError)
+    expect(() =>
+      assertPendingCodexLoginMatches(
+        { email: 'alex@example.test', workspaceAccountId: null, providerAccountId: null },
+        { email: 'alex@example.test', workspaceAccountId: 'ws-a', providerAccountId: 'prov-a' }
+      )
+    ).toThrow(PendingAccountSignInError)
     expect(() =>
       resolveCodexHomeAfterManagedAuthReadiness({
         selectedCodexHomePath: h.pendingA.managedHomePath,

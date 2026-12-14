@@ -39,6 +39,13 @@ export function waitForManagedCodexAuthReady(args: {
   settings: GlobalSettings | undefined
   target: CodexAccountSelectionTarget
 }): Promise<boolean> | undefined {
+  if (
+    args.target.runtime === 'host' &&
+    args.codexHomePath &&
+    isPendingManagedHostCodexHome(args.codexHomePath, args.settings)
+  ) {
+    return Promise.resolve(false)
+  }
   if (isCodexHomeAuthReadyForLaunch(args)) {
     return
   }

@@ -133,12 +133,11 @@ export function assertPendingClaudeLoginMatches(
   actual: { email?: string | null; organizationUuid?: string | null } | null
 ): void {
   const email = assertEmailsMatch(expected.email, actual?.email)
-  assertScopeMatch(
-    trimUuid(expected.organizationUuid),
-    trimUuid(actual?.organizationUuid),
-    email,
-    'organization'
-  )
+  const expectedOrg = trimUuid(expected.organizationUuid)
+  if (!expectedOrg) {
+    throw new PendingAccountSignInError('unverified', UNVERIFIED)
+  }
+  assertScopeMatch(expectedOrg, trimUuid(actual?.organizationUuid), email, 'organization')
 }
 
 export function assertPendingCodexLoginMatches(
@@ -150,9 +149,16 @@ export function assertPendingCodexLoginMatches(
   } | null
 ): void {
   const email = assertEmailsMatch(expected.email, actual?.email)
+  const [expectedWs, expectedProv] = [
+    trimId(expected.workspaceAccountId),
+    trimId(expected.providerAccountId)
+  ]
+  if (!expectedWs && !expectedProv) {
+    throw new PendingAccountSignInError('unverified', UNVERIFIED)
+  }
   const [ws, prov] = [trimId(actual?.workspaceAccountId), trimId(actual?.providerAccountId)]
-  assertScopeMatch(trimId(expected.workspaceAccountId), ws ?? prov, email, 'workspace')
-  assertScopeMatch(trimId(expected.providerAccountId), prov ?? ws, email, 'workspace')
+  assertScopeMatch(expectedWs, ws ?? prov, email, 'workspace')
+  assertScopeMatch(expectedProv, prov ?? ws, email, 'workspace')
 }
 
 export function parseAndVerifyPendingCodexAuth<
